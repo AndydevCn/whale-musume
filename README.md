@@ -18,7 +18,20 @@
 2. 右键点击她打开菜单；选择「退出」才会真正关闭程序。
 3. 想让她下次登录 Windows 时自动出现：右键 →「开机自启动」，看到菜单项前出现 ✓，同时头顶会弹出「开机自启动已开启」。
 
-> exe 未做代码签名，首次运行时 Windows SmartScreen 可能提示「Windows 已保护你的电脑」。点击「更多信息 → 仍要运行」即可。也可以在本地用 Go 从源码构建。
+### 首次运行出现 SmartScreen /「未知发布者」提示
+
+exe **没有做代码签名**。从浏览器下载的 Release 文件可能带有 Mark-of-the-Web（`Zone.Identifier`），首次运行时 Windows SmartScreen 可能提示「Windows 已保护你的电脑」。建议先确认 SHA-256 与 Release 的 `SHA256SUMS.txt` 一致，然后任选一种方式解除该文件的锁定：
+
+**PowerShell（推荐）：**
+
+```powershell
+Unblock-File -LiteralPath .\whale-pet.exe
+Start-Process .\whale-pet.exe
+```
+
+**或资源管理器：** 右键 `whale-pet.exe` →「属性」→「常规」→ 勾选「解除锁定 / Unblock」→「应用」→「确定」，然后再双击运行。
+
+`Unblock-File` 只删除这个文件的 `Zone.Identifier` 流，**不会改变 exe 的内容或 SHA-256**；`Get-AuthenticodeSignature` 仍会显示 `NotSigned`，这是正常的。重新从浏览器下载后需要再做一次。不要为此全局关闭 SmartScreen；如果仍被拦截，也可以点「更多信息 → 仍要运行」，或从源码用 Go 自行构建。
 
 ### 系统要求
 
