@@ -1,0 +1,16 @@
+# Build outputs — the executable is distributed via GitHub Releases.
+dist/
+whale-pet.exe
+*.exe
+
+# Local development scratch files.
+_work/
+*.log
+*.tmp
+
+# Editors / OS.
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
