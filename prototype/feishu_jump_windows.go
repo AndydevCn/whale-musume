@@ -19,61 +19,104 @@ import (
 
 const (
 	// Private window message used to report the helper result back to the UI thread.
-	wmDoubaoWorkDone = 0x8001
+	wmFeishuJumpDone = 0x8001
 
-	doubaoResultOK       = 0
-	doubaoResultNotFound = 2
-	doubaoResultFailed   = 3
-	doubaoResultTimeout  = 4
-	doubaoOpeningNotice  = "正在打开豆包工作..."
-	doubaoOpenedNotice   = "已切换到豆包工作"
-	doubaoNotFoundNotice = "未找到豆包工作入口"
-	doubaoFailedNotice   = "打开豆包工作失败"
+	feishuResultOK       = 0
+	feishuResultNotFound = 2
+	feishuResultFailed   = 3
+	feishuResultTimeout  = 4
+
+	// feishuTargetPlaceholder is replaced by a PowerShell array of quoted tab
+	// names when building the helper script for one entry.
+	feishuTargetPlaceholder = "__FEISHU_TARGET_NAMES__"
 )
 
-// doubaoWorkLauncher runs the UIA helper and returns its exit code + diagnostic.
-// It is a variable so tests can replace the slow external process.
-var doubaoWorkLauncher = runDoubaoWorkUIA
-var doubaoPostResult = func(hwnd uintptr, code int) {
-	procPostMessageW.Call(hwnd, wmDoubaoWorkDone, uintptr(code), 0)
+// feishuEntry describes one tab in Feishu's left navigation that the
+// right-click menu can jump to.
+type feishuEntry struct {
+	key            string   // short name for logs
+	label          string   // display name used in messages
+	tabNames       []string // UIA TabItem names, matched exactly
+	openingNotice  string
+	openedNotice   string
+	notFoundNotice string
+	failedNotice   string
 }
 
-// openDoubaoWork starts the helper asynchronously so the pet's 10ms animation
-// and message loop never freeze while PowerShell and Feishu start up.
-func (a *winApp) openDoubaoWork(now time.Time) {
-	if a.doubaoOpening {
-		a.log("doubao work: helper already running")
+var (
+	doubaoWorkEntry = &feishuEntry{
+		key:            "doubao",
+		label:          "豆包工作",
+		tabNames:       []string{"豆包工作", "Doubao Work"},
+		openingNotice:  "正在打开豆包工作...",
+		openedNotice:   "已切换到豆包工作",
+		notFoundNotice: "未找到豆包工作入口",
+		failedNotice:   "打开豆包工作失败",
+	}
+	xiaoliuEntry = &feishuEntry{
+		key:            "xiaoliu",
+		label:          "小刘",
+		tabNames:       []string{"小刘"},
+		openingNotice:  "正在打开小刘...",
+		openedNotice:   "已切换到小刘",
+		notFoundNotice: "未找到小刘入口",
+		failedNotice:   "打开小刘失败",
+	}
+)
+
+// feishuWorkLauncher runs the UIA helper for one entry and returns its exit
+// code + diagnostic. It is a variable so tests can replace the slow external
+// process.
+var feishuWorkLauncher = runFeishuUIA
+
+var feishuPostResult = func(hwnd uintptr, code int) {
+	procPostMessageW.Call(hwnd, wmFeishuJumpDone, uintptr(code), 0)
+}
+
+// jumpToFeishu starts the helper asynchronously so the pet's 10ms animation
+// and message loop never freeze while PowerShell and Feishu start up. Only one
+// helper may run at a time; clicks on either entry are ignored while it runs.
+func (a *winApp) jumpToFeishu(entry *feishuEntry, now time.Time) {
+	if entry == nil || len(entry.tabNames) == 0 {
 		return
 	}
-	a.doubaoOpening = true
-	a.log("doubao work: locating Feishu sidebar tab")
-	a.pet.showNotice(doubaoOpeningNotice, now)
+	if a.feishuJumping {
+		a.log("feishu %s: helper already running", entry.key)
+		return
+	}
+	a.feishuJumping = true
+	a.feishuPending = entry
+	a.log("feishu %s: locating sidebar tab", entry.key)
+	a.pet.showNotice(entry.openingNotice, now)
 	go func() {
-		code, detail := doubaoWorkLauncher()
+		code, detail := feishuWorkLauncher(entry)
 		if detail != "" {
-			a.log("doubao work helper: code=%d detail=%s", code, truncateDiagnostic(detail, 500))
+			a.log("feishu %s helper: code=%d detail=%s", entry.key, code, truncateDiagnostic(detail, 500))
 		} else {
-			a.log("doubao work helper: code=%d", code)
+			a.log("feishu %s helper: code=%d", entry.key, code)
 		}
-		doubaoPostResult(a.hwnd, code)
+		feishuPostResult(a.hwnd, code)
 	}()
 }
 
-// finishDoubaoWork runs on the UI thread from WM_APP+1 and shows the result
-// in the same speech bubble used for dialogue and startup feedback.
-func (a *winApp) finishDoubaoWork(code int) {
-	a.doubaoOpening = false
-	notice := doubaoOpenedNotice
+// finishFeishuJump runs on the UI thread from WM_APP+1 and shows the result in
+// the same speech bubble used for dialogue and startup feedback.
+func (a *winApp) finishFeishuJump(code int) {
+	entry := a.feishuPending
+	if entry == nil {
+		entry = doubaoWorkEntry
+	}
+	a.feishuJumping = false
+	a.feishuPending = nil
+	notice := entry.failedNotice
 	switch code {
-	case doubaoResultOK:
-		notice = doubaoOpenedNotice
-	case doubaoResultNotFound:
-		notice = doubaoNotFoundNotice
-	default:
-		notice = doubaoFailedNotice
+	case feishuResultOK:
+		notice = entry.openedNotice
+	case feishuResultNotFound:
+		notice = entry.notFoundNotice
 	}
 	a.pet.showNotice(notice, time.Now())
-	a.log("doubao work: %s (helper code=%d)", notice, code)
+	a.log("feishu %s: %s (helper code=%d)", entry.key, notice, code)
 }
 
 func truncateDiagnostic(s string, n int) string {
@@ -94,7 +137,7 @@ func encodePowerShell(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-func doubaoWorkPowerShell() (string, error) {
+func feishuPowerShell() (string, error) {
 	if root := os.Getenv("SystemRoot"); root != "" {
 		p := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -104,25 +147,28 @@ func doubaoWorkPowerShell() (string, error) {
 	return exec.LookPath("powershell.exe")
 }
 
-// runDoubaoWorkUIA launches Windows PowerShell (5.1) with the embedded UI
+// runFeishuUIA launches Windows PowerShell (5.1) with the embedded UI
 // Automation helper. 0 = switched to the tab, 2 = no such tab before timeout,
 // 3 = helper/Feishu could not be started, 4 = helper timed out.
-func runDoubaoWorkUIA() (int, string) {
-	ps, err := doubaoWorkPowerShell()
+func runFeishuUIA(entry *feishuEntry) (int, string) {
+	if entry == nil || len(entry.tabNames) == 0 {
+		return feishuResultFailed, "no target tab configured"
+	}
+	ps, err := feishuPowerShell()
 	if err != nil {
-		return doubaoResultFailed, "Windows PowerShell not found: " + err.Error()
+		return feishuResultFailed, "Windows PowerShell not found: " + err.Error()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 32*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ps,
 		"-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden",
-		"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(doubaoUIAScript))
+		"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(feishuUIAScript(entry.tabNames)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return doubaoResultTimeout, "UI Automation helper timed out"
+		return feishuResultTimeout, "UI Automation helper timed out"
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -133,15 +179,23 @@ func runDoubaoWorkUIA() (int, string) {
 			}
 			return code, stderr.String()
 		}
-		return doubaoResultFailed, err.Error() + " " + stderr.String()
+		return feishuResultFailed, err.Error() + " " + stderr.String()
 	}
-	return doubaoResultOK, ""
+	return feishuResultOK, ""
 }
 
-// doubaoUIAScript is the Windows PowerShell 5.1 UI Automation helper. It is
-// sent as UTF-16LE Base64 via -EncodedCommand so the Chinese tab label is
-// never affected by the active ANSI code page.
-const doubaoUIAScript = `$ProgressPreference = 'SilentlyContinue'
+// feishuUIAScript builds the Windows PowerShell 5.1 UI Automation helper for
+// one Feishu tab. It is sent as UTF-16LE Base64 via -EncodedCommand so the
+// Chinese tab label is never affected by the active ANSI code page.
+func feishuUIAScript(tabNames []string) string {
+	quoted := make([]string, 0, len(tabNames))
+	for _, name := range tabNames {
+		quoted = append(quoted, "'"+strings.ReplaceAll(name, "'", "''")+"'")
+	}
+	return strings.ReplaceAll(feishuUIAScriptTemplate, feishuTargetPlaceholder, strings.Join(quoted, ", "))
+}
+
+const feishuUIAScriptTemplate = `$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Continue'
 try {
     Add-Type -AssemblyName UIAutomationClient
@@ -149,7 +203,7 @@ try {
     Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-public static class DoubaoWindowNative {
+public static class FeishuWindowNative {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 }
 "@
@@ -157,7 +211,7 @@ public static class DoubaoWindowNative {
     exit 3
 }
 
-$targetNames = @('豆包工作', 'Doubao Work')
+$targetNames = @(__FEISHU_TARGET_NAMES__)
 $deadline = (Get-Date).AddSeconds(25)
 $startedFeishu = $false
 while ((Get-Date) -lt $deadline) {
@@ -208,7 +262,7 @@ while ((Get-Date) -lt $deadline) {
                             $wp.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
                         }
                     } catch { }
-                    [DoubaoWindowNative]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle) | Out-Null
+                    [FeishuWindowNative]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle) | Out-Null
                     exit 0
                 }
             } catch { }

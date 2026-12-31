@@ -55,9 +55,11 @@ Start-Process .\whale-pet.exe
 | 右键 → 回到原位 | 回到主屏工作区右下角 |
 | 右键 → 开机自启动 | 开关当前用户的登录启动项；已开启时项前有 ✓；点击后气泡反馈开启/关闭/失败 |
 | 右键 → 跳转到豆包工作 | 打开飞书桌面端并切换到左侧导航的「豆包工作」（需本机已登录飞书且账号/企业已开启入口）；气泡反馈正在打开/成功/失败 |
+| 右键 → 跳转到小刘 | 打开飞书桌面端并切换到左侧导航的「小刘」应用（需本机飞书里存在该入口）；气泡反馈正在打开/成功/失败 |
 | 右键 → 关闭菜单 / 退出 | 「关闭菜单」只收起菜单；「退出」关闭程序 |
 
 没有托盘图标、没有常驻任务栏按钮，这是有意的“桌面摆件”设计。所有操作都在右键菜单里。
+「跳转到豆包工作」和「跳转到小刘」在菜单中单独成组：位置仍在「开机自启动」之后，组的上下各有一条分割线，与其他选项分开。
 
 ### 更多预览
 
@@ -69,6 +71,10 @@ Start-Process .\whale-pet.exe
 | --- | --- |
 | ![开机自启动反馈](docs/images/startup-feedback.png) | ![互动气泡](docs/images/interactions.png) |
 
+| 跳转到豆包工作 | 跳转到小刘 |
+| --- | --- |
+| ![已切换到豆包工作](docs/images/doubao-feedback.png) | ![已切换到小刘](docs/images/xiaoliu-feedback.png) |
+
 更完整的 16 个动作/姿势瞬间拼版见 [`docs/images/contact-sheet.png`](docs/images/contact-sheet.png)。
 
 ## 特性
@@ -79,7 +85,7 @@ Start-Process .\whale-pet.exe
 - **多显示器**：拖拽范围是 Windows 虚拟桌面（包括负坐标副屏），不会被主屏工作区拉回；「回到原位」回主屏右下角。
 - **每屏 DPI 自适应**：跨不同缩放比例的显示器时按目标屏 DPI 重新缩放（如 350px@175% ↔ 200px@100%），预设档位、位移幅度、气泡尺寸同步换算，视觉大小一致。
 - **开机自启动**：只写当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\DSHWhalePet`，值为带引号的当前 exe 绝对路径，不需要管理员权限；再次点击即删除。开关只有当前 exe 与记录路径一致时才显示 ✓。
-- **飞书快捷入口**：右键「跳转到豆包工作」会异步调用 Windows UI Automation，定位飞书左侧导航的「豆包工作」标签并选中；飞书没运行时会先启动。过程中气泡显示「正在打开豆包工作...」→「已切换到豆包工作」，找不到入口或启动失败也会提示。不是官方 API，详见 [docs/doubao-work-entry.md](docs/doubao-work-entry.md)。
+- **飞书快捷入口**：右键「跳转到豆包工作」/「跳转到小刘」会异步调用 Windows UI Automation，定位并选中飞书左侧导航里对应的标签；飞书没运行时会先启动。两个入口在菜单中单独成组（上下各一条分割线）。过程中气泡显示「正在打开…」→「已切换到…」，找不到入口或启动失败也会提示；同一时间只运行一个助手。不是官方 API，详见 [docs/feishu-shortcuts.md](docs/feishu-shortcuts.md)。
 - **轻量、透明、置顶**：`UpdateLayeredWindow` 逐像素 alpha 的分层窗口；透明区域点击穿透，不抢焦点，不出现在任务栏。
 - **纯 Go**：`CGO_ENABLED=0`；第三方依赖只有 `golang.org/x/image`（WebP 解码 + CatmullRom 预缩放）和 `golang.org/x/sys`（注册表，仅用于开机自启动）。
 
@@ -95,9 +101,9 @@ prototype/
 ├── bubble_windows.go       GDI 文字量排 + 气泡/尾巴/阴影 sprite
 ├── dialogue.go             30 条原版互动台词
 ├── startup_windows.go      HKCU Run 开机自启动开关
-├── doubao_windows.go       飞书「豆包工作」入口：异步 PowerShell + UI Automation
+├── feishu_jump_windows.go  飞书快捷入口（豆包工作 / 小刘）：异步 PowerShell + UI Automation
 ├── assets.go               go:embed 17 张 WebP 立绘
-└── *_test.go               31 个测试（动画/渲染/气泡/菜单/DPI/多屏/自启动/豆包入口）
+└── *_test.go               32 个测试（动画/渲染/气泡/菜单/DPI/多屏/自启动/飞书入口）
 ```
 
 渲染循环由 10ms 的 `WM_TIMER` 驱动：读取光标的**绝对屏幕坐标** → 状态推进 → 在复用的 RGBA 帧缓冲上做逆仿射双线性采样和预乘 alpha 合成 → 转 BGRA 写入 `UpdateLayeredWindow`。拖拽用绝对光标位置，所以窗口自身移动不会反馈成抖动。
@@ -138,7 +144,7 @@ whale-pet.exe -exit-after 10s    运行指定时间后自动退出
 - exe 未签名；Windows 可能显示 SmartScreen 提示。
 - 不同显示器需各自设置 Windows 的显示缩放比例；程序按各屏 DPI 保持同一逻辑大小，而不是按物理英寸做校色级校准。
 - 开机自启动只对当前用户有效；移动 exe 后，如果菜单不再显示 ✓，点一下即可覆盖为新路径。
-- 「跳转到豆包工作」依赖飞书桌面端的 UI Automation 导航（Windows PowerShell 5.1 + .NET UI Automation），需要飞书 V7.75+、已登录且账号/企业已开启「豆包工作」；飞书升级改动界面标签时可能失效（会显示失败气泡）。没有使用官方深链，因为公开 AppLink 的网页版只打开官网下载页，不是已登录工作台。
+- 「跳转到豆包工作」/「跳转到小刘」依赖飞书桌面端的 UI Automation 导航（Windows PowerShell 5.1 + .NET UI Automation）：需要已登录飞书；豆包工作还要求飞书 V7.75+ 且账号/企业已开启该入口，小刘要求账号里存在该应用（没有时会显示「未找到小刘入口」）。飞书升级改动界面标签时可能失效（会显示失败气泡）。没有使用官方深链，因为公开 AppLink 的网页版只打开官网下载页，不是已登录工作台。
 
 ## 致谢与许可
 

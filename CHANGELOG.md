@@ -3,6 +3,50 @@
 All notable changes to whale-musume are recorded here. Dates are local
 (Asia/Shanghai).
 
+## v1.2.0 — 2026-12-31
+
+### Added
+
+- New right-click shortcut **「跳转到小刘」** (menu id 10) below 「跳转到豆包工作」.
+  It selects the **小刘** tab in Feishu's left navigation with the same Windows
+  UI Automation helper used for 豆包工作. Feedback bubbles: 「正在打开小刘...」 →
+  「已切换到小刘」 / 「未找到小刘入口」 / 「打开小刘失败」.
+- The two Feishu shortcuts now form their own menu group: their position is
+  unchanged (after 「开机自启动」, before 「关闭菜单」/「退出」), with a separator
+  above the group and one below it.
+
+### Changed
+
+- Refactored the shared implementation into `prototype/feishu_jump_windows.go`
+  (renamed from `doubao_windows.go`): `feishuEntry` definitions for
+  `doubaoWorkEntry` (`豆包工作` / `Doubao Work`) and `xiaoliuEntry` (`小刘`), one
+  asynchronous helper, and a PowerShell UIA script whose target tab names are
+  injected then encoded as UTF-16LE Base64. Only one helper may run at a time
+  across both entries; a click on the other entry while one is running is ignored
+  so two helpers cannot race or overwrite each other's result.
+- Docs generalized from `docs/doubao-work-entry.md` to
+  `docs/feishu-shortcuts.md`, covering requirements, the menu group, both sets
+  of bubbles, why no AppLink is used, and limits. README menu table/feature list
+  updated; new `docs/images/xiaoliu-feedback.png`; `menu.png` and
+  `startup-menu.png` refreshed with the 10-item, 3-section menu.
+- Replaced the 4 doubao tests with 5 generic Feishu-shortcut tests in
+  `prototype/feishu_jump_windows_test.go` (both entries' notices, async +
+  double-click/cross-entry guard, 小刘-specific result, encoded targets/route,
+  PowerShell lookup) → total **32 passed + 1 opt-in real-registry skip**.
+
+### Verification / limitations
+
+- Live E2E (debug build, Feishu running, starting from 「消息」): command id 9
+  switched to 豆包工作 in ~1.00–1.06 s; command id 10 switched to 小刘 in ~1.09 s.
+  UIA reported the target tab `IsSelected=True`, the foreground window was
+  Feishu, and the process exited 0.
+- The 小刘 entry exists only in accounts/tenants that have that app; elsewhere
+  the helper reports 「未找到小刘入口」. Both shortcuts still depend on Feishu's
+  UIA tab names/control structure, so a future Feishu redesign can break them.
+- Cold-starting Feishu (Feishu not running) remains untested to avoid closing
+  the user's running Feishu; only the embedded start logic and unit tests cover
+  that path.
+
 ## v1.1.0 — 2026-12-31
 
 ### Added

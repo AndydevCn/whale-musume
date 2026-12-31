@@ -113,6 +113,7 @@ const (
 	idMenuExit      = 7
 	idMenuStartup   = 8
 	idMenuDoubao    = 9
+	idMenuXiaoliu   = 10
 	mfString        = 0x00000000
 	mfSeparator     = 0x00000800
 	mfChecked       = 0x00000008
@@ -197,9 +198,11 @@ type winApp struct {
 	// at the primary work-area bottom-right in one shot (avoids a visible
 	// shrink-then-grow ping-pong).
 	resetAfterDPI bool
-	// doubaoOpening is true while the PowerShell UI Automation helper is
-	// looking for / switching to Feishu's 豆包工作 tab.
-	doubaoOpening bool
+	// feishuJumping is true while a PowerShell UI Automation helper is looking
+	// for / switching to a Feishu sidebar tab. feishuPending records which
+	// entry was requested so its notices are shown when the helper finishes.
+	feishuJumping bool
+	feishuPending *feishuEntry
 }
 
 var activeApp *winApp
@@ -483,7 +486,9 @@ func (a *winApp) showContextMenu(hwnd uintptr, clientX, clientY int) {
 		{idMenuSize, "桌宠尺寸 ⇄ 切换 (小/中/大/自适应)"},
 		{idMenuReset, "回到原位"},
 		{idMenuStartup, "开机自启动"},
+		{0, ""}, // separator: Feishu shortcut group
 		{idMenuDoubao, "跳转到豆包工作"},
+		{idMenuXiaoliu, "跳转到小刘"},
 		{0, ""}, // separator
 		{idMenuClose, "关闭菜单"},
 		{idMenuExit, "退出"},
@@ -702,7 +707,9 @@ func (a *winApp) handleMenuCommand(id uint32) {
 	case idMenuStartup:
 		a.toggleStartup()
 	case idMenuDoubao:
-		a.openDoubaoWork(now)
+		a.jumpToFeishu(doubaoWorkEntry, now)
+	case idMenuXiaoliu:
+		a.jumpToFeishu(xiaoliuEntry, now)
 	case idMenuClose:
 		a.log("menu: close selected")
 	case idMenuExit:
@@ -759,9 +766,9 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 			a.handleMenuCommand(uint32(wParam & 0xffff))
 		}
 		return 0
-	case wmDoubaoWorkDone:
+	case wmFeishuJumpDone:
 		if a != nil && a.hwnd == hwnd {
-			a.finishDoubaoWork(int(wParam))
+			a.finishFeishuJump(int(wParam))
 		}
 		return 0
 	case wmDPICHANGED:
