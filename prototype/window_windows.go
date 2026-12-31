@@ -112,6 +112,7 @@ const (
 	idMenuClose     = 6
 	idMenuExit      = 7
 	idMenuStartup   = 8
+	idMenuDoubao    = 9
 	mfString        = 0x00000000
 	mfSeparator     = 0x00000800
 	mfChecked       = 0x00000008
@@ -196,6 +197,9 @@ type winApp struct {
 	// at the primary work-area bottom-right in one shot (avoids a visible
 	// shrink-then-grow ping-pong).
 	resetAfterDPI bool
+	// doubaoOpening is true while the PowerShell UI Automation helper is
+	// looking for / switching to Feishu's 豆包工作 tab.
+	doubaoOpening bool
 }
 
 var activeApp *winApp
@@ -479,6 +483,7 @@ func (a *winApp) showContextMenu(hwnd uintptr, clientX, clientY int) {
 		{idMenuSize, "桌宠尺寸 ⇄ 切换 (小/中/大/自适应)"},
 		{idMenuReset, "回到原位"},
 		{idMenuStartup, "开机自启动"},
+		{idMenuDoubao, "跳转到豆包工作"},
 		{0, ""}, // separator
 		{idMenuClose, "关闭菜单"},
 		{idMenuExit, "退出"},
@@ -696,6 +701,8 @@ func (a *winApp) handleMenuCommand(id uint32) {
 		a.pet.resetPosition()
 	case idMenuStartup:
 		a.toggleStartup()
+	case idMenuDoubao:
+		a.openDoubaoWork(now)
 	case idMenuClose:
 		a.log("menu: close selected")
 	case idMenuExit:
@@ -750,6 +757,11 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	case wmCommand:
 		if a != nil && a.hwnd == hwnd {
 			a.handleMenuCommand(uint32(wParam & 0xffff))
+		}
+		return 0
+	case wmDoubaoWorkDone:
+		if a != nil && a.hwnd == hwnd {
+			a.finishDoubaoWork(int(wParam))
 		}
 		return 0
 	case wmDPICHANGED:

@@ -3,6 +3,38 @@
 All notable changes to whale-musume are recorded here. Dates are local
 (Asia/Shanghai).
 
+## v1.1.0 — 2026-12-31
+
+### Added
+
+- New right-click menu item **「跳转到豆包工作」**. It opens Feishu desktop (if
+  needed) and selects the **豆包工作** entry in Feishu's left sidebar. When
+  Feishu is already open it switches the existing window to that tab and brings
+  Feishu to the foreground.
+- Implementation is an asynchronous Windows UI Automation helper (embedded
+  Windows PowerShell 5.1 + .NET `UIAutomationClient`, launched hidden with
+  `-EncodedCommand` UTF-16LE). It enumerates all Feishu top-level windows and
+  looks for a `TabItem` named `豆包工作` / `Doubao Work`, then uses
+  `SelectionItemPattern.Select()`. It starts Feishu through the registered
+  `feishu` protocol command if no process/window exists.
+- Opening/success/failure feedback bubbles: 「正在打开豆包工作...」→
+  「已切换到豆包工作」/「未找到豆包工作入口」/「打开豆包工作失败」. Repeated
+  clicks while the helper runs are ignored; the UI thread never blocks.
+- New `docs/doubao-work-entry.md` explains requirements, behavior, why the
+  public web AppLink was not used, and limits.
+- 4 new tests (result notices, async/double-click guard, encoded command label,
+  PowerShell lookup) → total 31 passed + 1 opt-in real-registry skip.
+
+### Requirements / limitations
+
+- Windows 10/11, Feishu desktop V7.75+ installed and logged in, with the
+  「豆包工作」 entry enabled by the account/organization.
+- UI Automation is not an official Feishu deep-link API; it depends on the tab
+  label and control type, so a future Feishu redesign can break it (the app
+  then shows a failure bubble). Cold-starting Feishu was not auto-tested to
+  avoid closing the currently running Feishu used by the user; the running-
+  Feishu path was tested live, switching from another tab to 豆包工作.
+
 ## v1.0.2 — 2026-12-23
 
 Documentation screenshots cleanup; no functional changes.
