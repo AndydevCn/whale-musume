@@ -104,26 +104,29 @@ const (
 	smCXVirtualScreen = 78
 	smCYVirtualScreen = 79
 
-	idMenuFeed      = 1
-	idMenuPoke      = 2
-	idMenuPraise    = 3
-	idMenuSize      = 4
-	idMenuReset     = 5
-	idMenuClose     = 6
-	idMenuExit      = 7
-	idMenuStartup   = 8
-	idMenuDoubao    = 9
-	idMenuXiaoliu   = 10
-	mfString        = 0x00000000
-	mfSeparator     = 0x00000800
-	mfChecked       = 0x00000008
-	tpmRightButton  = 0x0002
-	gwlExStyle      = uintptr(0xFFFFFFEC) // -20, sign-extended as int
-	swpNoSize       = 0x0001
-	swpNoMove       = 0x0002
-	swpNoZOrder     = 0x0004
-	swpNoActivate   = 0x0010
-	swpFrameChanged = 0x0020
+	idMenuFeed          = 1
+	idMenuPoke          = 2
+	idMenuPraise        = 3
+	idMenuSize          = 4
+	idMenuReset         = 5
+	idMenuClose         = 6
+	idMenuExit          = 7
+	idMenuStartup       = 8
+	idMenuDoubao        = 9
+	idMenuXiaoliu       = 10
+	idMenuOpenDSH       = 11
+	idMenuOpenWorkBuddy = 12
+	idMenuOpenChatGPT   = 13
+	mfString            = 0x00000000
+	mfSeparator         = 0x00000800
+	mfChecked           = 0x00000008
+	tpmRightButton      = 0x0002
+	gwlExStyle          = uintptr(0xFFFFFFEC) // -20, sign-extended as int
+	swpNoSize           = 0x0001
+	swpNoMove           = 0x0002
+	swpNoZOrder         = 0x0004
+	swpNoActivate       = 0x0010
+	swpFrameChanged     = 0x0020
 )
 
 type point struct{ X, Y int32 }
@@ -203,6 +206,10 @@ type winApp struct {
 	// entry was requested so its notices are shown when the helper finishes.
 	feishuJumping bool
 	feishuPending *feishuEntry
+	// appOpening is true while a local-app shortcut is resolving/launching and
+	// placing its window. appPending records the requested entry for notices.
+	appOpening bool
+	appPending *appEntry
 }
 
 var activeApp *winApp
@@ -472,27 +479,9 @@ func (a *winApp) showContextMenu(hwnd uintptr, clientX, clientY int) {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	// Lightweight local interactions: the upstream menu's first three growth
-	// actions plus size / reset / close. Games, settings, growth stats and
-	// dialogue remain out of scope for this standalone prototype.
-	items := []struct {
-		id    uintptr
-		label string
-	}{
-		{idMenuFeed, "投喂小点心"},
-		{idMenuPoke, "戳一下"},
-		{idMenuPraise, "夸夸 鲸鱼娘"},
-		{0, ""}, // separator
-		{idMenuSize, "桌宠尺寸 ⇄ 切换 (小/中/大/自适应)"},
-		{idMenuReset, "回到原位"},
-		{idMenuStartup, "开机自启动"},
-		{0, ""}, // separator: Feishu shortcut group
-		{idMenuDoubao, "跳转到豆包工作"},
-		{idMenuXiaoliu, "跳转到小刘"},
-		{0, ""}, // separator
-		{idMenuClose, "关闭菜单"},
-		{idMenuExit, "退出"},
-	}
+	// Two shortcut groups (Feishu tabs, then local apps) are at the top; all
+	// original interactions/settings follow them.
+	items := contextMenuItems()
 	for _, item := range items {
 		if item.id == 0 {
 			if r, _, _ := procAppendMenuW.Call(menu, mfSeparator, 0, 0); r == 0 {
@@ -553,6 +542,36 @@ func (a *winApp) showContextMenu(hwnd uintptr, clientX, clientY int) {
 		procSetForegroundWindow.Call(prevForeground)
 	}
 	a.log("context menu closed")
+}
+
+type menuItem struct {
+	id    uintptr
+	label string
+}
+
+// contextMenuItems defines the right-click menu order. The two shortcut groups
+// (Feishu jumps, then local apps) are intentionally at the top; the original
+// interaction/settings/exit groups follow.
+func contextMenuItems() []menuItem {
+	return []menuItem{
+		{idMenuDoubao, "跳转到豆包工作"},
+		{idMenuXiaoliu, "跳转到小刘"},
+		{0, ""}, // separator: end of Feishu shortcut group
+		{idMenuOpenDSH, deepSeekHarnessApp.menuLabel},
+		{idMenuOpenWorkBuddy, workBuddyApp.menuLabel},
+		{idMenuOpenChatGPT, chatGPTApp.menuLabel},
+		{0, ""}, // separator: end of local-app shortcut group
+		{idMenuFeed, "投喂小点心"},
+		{idMenuPoke, "戳一下"},
+		{idMenuPraise, "夸夸 鲸鱼娘"},
+		{0, ""}, // separator
+		{idMenuSize, "桌宠尺寸 ⇄ 切换 (小/中/大/自适应)"},
+		{idMenuReset, "回到原位"},
+		{idMenuStartup, "开机自启动"},
+		{0, ""}, // separator
+		{idMenuClose, "关闭菜单"},
+		{idMenuExit, "退出"},
+	}
 }
 
 // forceForeground makes our no-activate tool window the foreground window
@@ -710,6 +729,12 @@ func (a *winApp) handleMenuCommand(id uint32) {
 		a.jumpToFeishu(doubaoWorkEntry, now)
 	case idMenuXiaoliu:
 		a.jumpToFeishu(xiaoliuEntry, now)
+	case idMenuOpenDSH:
+		a.openApp(deepSeekHarnessApp, now)
+	case idMenuOpenWorkBuddy:
+		a.openApp(workBuddyApp, now)
+	case idMenuOpenChatGPT:
+		a.openApp(chatGPTApp, now)
 	case idMenuClose:
 		a.log("menu: close selected")
 	case idMenuExit:
@@ -769,6 +794,11 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	case wmFeishuJumpDone:
 		if a != nil && a.hwnd == hwnd {
 			a.finishFeishuJump(int(wParam))
+		}
+		return 0
+	case wmAppOpenDone:
+		if a != nil && a.hwnd == hwnd {
+			a.finishAppOpen(int(wParam))
 		}
 		return 0
 	case wmDPICHANGED:

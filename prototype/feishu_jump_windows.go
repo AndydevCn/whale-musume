@@ -8,9 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
-	"os"
 	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -80,16 +79,17 @@ func (a *winApp) jumpToFeishu(entry *feishuEntry, now time.Time) {
 	if entry == nil || len(entry.tabNames) == 0 {
 		return
 	}
-	if a.feishuJumping {
-		a.log("feishu %s: helper already running", entry.key)
+	if a.feishuJumping || a.appOpening {
+		a.log("feishu %s: another shortcut is already running", entry.key)
 		return
 	}
+	work := monitorWorkAreaForWindow(a.hwnd)
 	a.feishuJumping = true
 	a.feishuPending = entry
-	a.log("feishu %s: locating sidebar tab", entry.key)
+	a.log("feishu %s: locating sidebar tab on work area (%d,%d)-(%d,%d)", entry.key, work.Left, work.Top, work.Right, work.Bottom)
 	a.pet.showNotice(entry.openingNotice, now)
 	go func() {
-		code, detail := feishuWorkLauncher(entry)
+		code, detail := feishuWorkLauncher(a, entry, work)
 		if detail != "" {
 			a.log("feishu %s helper: code=%d detail=%s", entry.key, code, truncateDiagnostic(detail, 500))
 		} else {
@@ -137,24 +137,14 @@ func encodePowerShell(script string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-func feishuPowerShell() (string, error) {
-	if root := os.Getenv("SystemRoot"); root != "" {
-		p := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p, nil
-		}
-	}
-	return exec.LookPath("powershell.exe")
-}
-
 // runFeishuUIA launches Windows PowerShell (5.1) with the embedded UI
 // Automation helper. 0 = switched to the tab, 2 = no such tab before timeout,
 // 3 = helper/Feishu could not be started, 4 = helper timed out.
-func runFeishuUIA(entry *feishuEntry) (int, string) {
+func runFeishuUIA(a *winApp, entry *feishuEntry, work rect) (int, string) {
 	if entry == nil || len(entry.tabNames) == 0 {
 		return feishuResultFailed, "no target tab configured"
 	}
-	ps, err := feishuPowerShell()
+	ps, err := windowsPowerShell()
 	if err != nil {
 		return feishuResultFailed, "Windows PowerShell not found: " + err.Error()
 	}
@@ -164,7 +154,8 @@ func runFeishuUIA(entry *feishuEntry) (int, string) {
 		"-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden",
 		"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(feishuUIAScript(entry.tabNames)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	var stderr bytes.Buffer
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -181,7 +172,31 @@ func runFeishuUIA(entry *feishuEntry) (int, string) {
 		}
 		return feishuResultFailed, err.Error() + " " + stderr.String()
 	}
+	hwnd, ok := parseFeishuWindowHandle(stdout.String())
+	if !ok {
+		return feishuResultFailed, "helper did not report a window handle: " + truncateDiagnostic(stderr.String()+stdout.String(), 300)
+	}
+	if !a.presentWindowMaximized(hwnd, work) {
+		return feishuResultFailed, "could not maximize the helper's Feishu window"
+	}
 	return feishuResultOK, ""
+}
+
+// parseFeishuWindowHandle extracts the selected Feishu top-level window from
+// the helper's stdout so Go can move/maximize exactly that window (the helper
+// itself only performs the DPI-sensitive UI Automation selection).
+func parseFeishuWindowHandle(out string) (uintptr, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "FEISHU_HWND=") {
+			continue
+		}
+		n, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "FEISHU_HWND=")), 10, 64)
+		if err == nil && n != 0 {
+			return uintptr(n), true
+		}
+	}
+	return 0, false
 }
 
 // feishuUIAScript builds the Windows PowerShell 5.1 UI Automation helper for
@@ -200,13 +215,6 @@ $ErrorActionPreference = 'Continue'
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class FeishuWindowNative {
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-}
-"@
 } catch {
     exit 3
 }
@@ -256,13 +264,7 @@ while ((Get-Date) -lt $deadline) {
                     $targetNames -contains $e.Current.Name) {
                     $pattern = $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
                     $pattern.Select()
-                    try {
-                        $wp = $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
-                        if ($wp.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
-                            $wp.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
-                        }
-                    } catch { }
-                    [FeishuWindowNative]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle) | Out-Null
+                    Write-Output ("FEISHU_HWND=" + $win.Current.NativeWindowHandle)
                     exit 0
                 }
             } catch { }

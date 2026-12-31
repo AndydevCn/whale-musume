@@ -3,6 +3,75 @@
 All notable changes to whale-musume are recorded here. Dates are local
 (Asia/Shanghai).
 
+## v1.3.0 — 2026-12-31
+
+### Added
+
+- New right-click shortcuts **「打开 DeepSeek Harness」**, **「打开 WorkBuddy」** and
+  **「打开 ChatGPT」** (menu ids 11–13). The ChatGPT entry targets the
+  **OpenAI.Codex** MSIX desktop app (Start-menu display name / window title
+  `ChatGPT`), not the command-line `codex`.
+- All five shortcuts (the two Feishu jumps and these three local apps) now move
+  the target's main window to the monitor where the pet currently is, maximize
+  it, and bring it to the foreground. Existing windows are reused; if an app is
+  not running it is launched and its window awaited. A window already maximized
+  on the pet's monitor is only foregrounded.
+- Local app discovery with a per-user cache and **no installation paths in the
+  source**: uninstall-registry `DisplayName`/`DisplayIcon`/`InstallLocation`
+  (DeepSeek Harness, WorkBuddy), Windows Start-menu app list via
+  `Get-StartApps` (name for DeepSeek Harness / WorkBuddy; AppID prefix
+  `OpenAI.Codex_` for ChatGPT), or manual override. Resolved targets are stored
+  in `%LOCALAPPDATA%\whale-musume\apps.json` as `{"kind":"exe"|"aumid",
+  "target":"..."}`; `WHALE_PET_APPS_FILE` can point elsewhere. Cached exe files
+  are validated on use, invalid entries are rediscovered, and an AUMID cache
+  entry is dropped when launching it produces no window.
+- Local-app bubbles: `正在打开 X...` → `已打开 X` / `未找到 X` / `打开 X 失败`
+  (X = DeepSeek Harness, WorkBuddy, ChatGPT).
+- The right-click menu now puts **two shortcut groups at the very top**:
+  Feishu jumps (2 items), then local apps (3 items), with separator lines
+  between them and the original items. The original interaction / settings /
+  close-exit groups follow unchanged. Menu is now 13 items and 5 sections.
+
+### Changed
+
+- The Feishu UI Automation helper now only selects the sidebar tab and reports
+  the selected top-level window handle; the shared DPI-aware Go window helper
+  moves / maximizes / foregrounds that exact window.
+- Shared Windows helpers added in `shortcut_window_windows.go`
+  (`MonitorFromWindow`/`GetMonitorInfoW` work area lookup, top-level window and
+  process-path inspection, `presentWindowMaximized`); application discovery and
+  cache live in `app_resolver_windows.go`, the three app entries and async
+  opening in `app_shortcuts_windows.go`.
+- Docs generalized from `docs/feishu-shortcuts.md` to `docs/shortcuts.md`
+  (Feishu jumps, local apps, path discovery/cache, monitor/maximize behavior,
+  limits). README menu table/feature list/tree/limitations updated; `menu.png`
+  and `startup-menu.png` refreshed with the 13-item menu.
+- Tests: **40 passed + 1 opt-in real-registry skip** (8 new tests: menu order,
+  app notices/async guards, window-path matching, Start-apps matching,
+  DisplayIcon parsing, cache round-trip/validation, Feishu window-handle
+  parsing); `gofmt` and `go vet` clean.
+
+### Verification / limitations
+
+- Live E2E (debug build, test pet on the secondary 1920×1080 monitor whose work
+  area is `2880,0–4800,1032`; Feishu, DeepSeek Harness, WorkBuddy and ChatGPT
+  all running): command 9 (豆包工作) 1.38 s, command 10 (小刘) 1.25 s, command 11
+  (DeepSeek Harness) 0.06 s, command 12 (WorkBuddy) 0.19 s, command 13 (ChatGPT)
+  1.76 s including first-time discovery. Each was verified `IsZoomed=True`,
+  target monitor work area, and foreground window == target; Feishu tab
+  selection was also verified; the cache file contained all three targets;
+  original window placements, minimized states and the original Feishu tab were
+  restored afterwards.
+- AUMID activation was verified separately: `explorer.exe
+  shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App` restored and foregrounded the
+  existing ChatGPT window.
+- All three local apps were running during the E2E, so the "not running → launch"
+  cold path was not exercised for them (to avoid closing the user's apps), and
+  Feishu cold start remains untested. Only window maximize is implemented, not
+  an app's borderless fullscreen mode. Discovery is limited to the sources
+  above plus manual override; elevated apps may refuse control by a normal
+  privilege pet; apps may persist a moved window position.
+
 ## v1.2.0 — 2026-12-31
 
 ### Added

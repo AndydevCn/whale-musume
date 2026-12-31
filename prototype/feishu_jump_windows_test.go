@@ -48,7 +48,7 @@ func TestFeishuJumpIsAsynchronousAndGuardsDoubleClick(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	feishuWorkLauncher = func(entry *feishuEntry) (int, string) {
+	feishuWorkLauncher = func(_ *winApp, entry *feishuEntry, _ rect) (int, string) {
 		if entry != doubaoWorkEntry {
 			t.Errorf("launcher got entry %v, want doubaoWorkEntry", entry.key)
 		}
@@ -102,7 +102,7 @@ func TestXiaoliuEntryJumpsAndShowsItsOwnNotices(t *testing.T) {
 	oldLauncher, oldPost := feishuWorkLauncher, feishuPostResult
 	t.Cleanup(func() { feishuWorkLauncher, feishuPostResult = oldLauncher, oldPost })
 	posted := make(chan int, 1)
-	feishuWorkLauncher = func(entry *feishuEntry) (int, string) {
+	feishuWorkLauncher = func(_ *winApp, entry *feishuEntry, _ rect) (int, string) {
 		if entry != xiaoliuEntry {
 			return feishuResultFailed, "wrong entry"
 		}
@@ -148,9 +148,9 @@ func decodeFeishuUIAScript(t *testing.T, entry *feishuEntry) string {
 func TestFeishuUIACommandEncodesTargetsAndRoute(t *testing.T) {
 	common := []string{
 		"SelectionItemPattern",
-		"SetForegroundWindow",
 		"UIAutomationClient",
 		"HKEY_CLASSES_ROOT\\feishu\\shell\\open\\command",
+		"FEISHU_HWND=",
 	}
 	for _, entry := range []*feishuEntry{doubaoWorkEntry, xiaoliuEntry} {
 		script := decodeFeishuUIAScript(t, entry)
@@ -182,8 +182,21 @@ func TestFeishuUIACommandEncodesTargetsAndRoute(t *testing.T) {
 	}
 }
 
-func TestFeishuPowerShellPathExists(t *testing.T) {
-	ps, err := feishuPowerShell()
+func TestParseFeishuWindowHandle(t *testing.T) {
+	h, ok := parseFeishuWindowHandle("noise\r\nFEISHU_HWND=123456\r\n")
+	if !ok || h != 123456 {
+		t.Fatalf("parseFeishuWindowHandle = %#x, %v; want 123456, true", h, ok)
+	}
+	if _, ok := parseFeishuWindowHandle("FEISHU_HWND=0"); ok {
+		t.Fatal("zero window handle should be rejected")
+	}
+	if _, ok := parseFeishuWindowHandle("nothing here"); ok {
+		t.Fatal("missing marker should be rejected")
+	}
+}
+
+func TestWindowsPowerShellPathExists(t *testing.T) {
+	ps, err := windowsPowerShell()
 	if err != nil {
 		t.Fatalf("Windows PowerShell lookup failed: %v", err)
 	}
